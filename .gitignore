@@ -1,0 +1,8 @@
+/.ivy2/
+/.sbt-boot/
+/build/
+/target/
+/manual-classes/
+/project/target/
+/src/main/scala/**/.metals-scala-cli/
+*.vcd
