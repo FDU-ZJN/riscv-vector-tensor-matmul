@@ -31,6 +31,7 @@ io.ramAXI.wdata := io.mem2ram.mem_data_o
 io.ramAXI.wstrb := io.mem2ram.mem_sel_o
 io.ramAXI.wvalid := state === sWriteAddr
 io.ramAXI.bready := state === sWriteData
+io.mem2ram.mem_req_ready := state === sIdle && Mux(io.mem2ram.mem_isWrite, io.ramAXI.awready, io.ramAXI.arready)
 io.mem2ram.mem_data_valid := (io.ramAXI.rready&&io.ramAXI.rvalid) || state === sWriteResp//may be not right
   io.mem2ram.mem_data_i  := io.ramAXI.rdata
 }

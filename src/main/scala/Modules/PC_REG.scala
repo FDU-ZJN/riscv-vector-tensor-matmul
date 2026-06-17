@@ -6,21 +6,24 @@ import Config.Config._
 
 class PC_REG (val START_ADDR: Long = 0x80000000L) extends Module {
   val io = IO(new Bundle {
-    // for branch
     val ex2pc      = Flipped(new ex2pcBits)
-    val pc         = Output(UInt(INST_ADDR_BUS_WIDTH.W))
-    val SlaveValid = Input(Bool())
-    val mem_valid   = Input(Bool())
+    val pred_taken = Input(Bool())
+    val pred_addr = Input(UInt(INST_ADDR_BUS_WIDTH.W))
+    val req        = Decoupled(UInt(INST_ADDR_BUS_WIDTH.W))
   })
 
 
-  // PC logic
-  val pc_reg = RegInit(UInt(INST_ADDR_BUS_WIDTH.W),(START_ADDR - 4).U)
+  val pc_reg = RegInit(START_ADDR.U(INST_ADDR_BUS_WIDTH.W))
+  val redirect = io.ex2pc.br_taken || io.pred_taken
 
-pc_reg := MuxCase(pc_reg, Array(
-        (!io.mem_valid) -> (pc_reg), // mem valid, pc + 4
-        (io.SlaveValid && !io.ex2pc.br_taken) -> (pc_reg + 4.U), // shake hand success, not jump
-        (io.ex2pc.br_taken) -> (io.ex2pc.br_addr), // jump judge complete
-    ))
-  io.pc := pc_reg
+  when(io.ex2pc.br_taken) {
+    pc_reg := io.ex2pc.br_addr
+  }.elsewhen(io.pred_taken) {
+    pc_reg := io.pred_addr
+  }.elsewhen(io.req.fire) {
+    pc_reg := pc_reg + 4.U
+  }
+
+  io.req.valid := !redirect
+  io.req.bits := pc_reg
 }

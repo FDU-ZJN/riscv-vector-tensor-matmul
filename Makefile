@@ -13,6 +13,8 @@ SIM_DIR := $(BUILD_DIR)/sim
 EMU := $(SIM_DIR)/VCPU
 ELF := $(BUILD_DIR)/$(notdir $(basename $(PROG))).elf
 BIN := $(BUILD_DIR)/$(notdir $(basename $(PROG))).bin
+MEM_DIR := $(BUILD_DIR)/mem
+GEN_MEM := tools/gen_mem_image.sh
 SBT_CACHE_OPTS := -Dsbt.boot.directory=$(CURDIR)/.sbt-boot -Dsbt.ivy.home=$(CURDIR)/.ivy2 -Dcoursier.cache=$(CURDIR)/.coursier
 RISCV_ARCH ?= rv32i
 RISCV_ABI ?= ilp32
@@ -27,7 +29,7 @@ CXX_SRCS := \
 	csrc/monitor/monitor.cpp \
 	csrc/reg/reg.cpp
 
-.PHONY: verilog sim asm run clean
+.PHONY: verilog sim asm run clean meminit
 
 verilog:
 	SBT_OPTS='$(SBT_CACHE_OPTS)' $(SBT) run
@@ -38,8 +40,11 @@ $(ELF): $(PROG) $(LINKER)
 
 $(BIN): $(ELF)
 	$(OBJCOPY) -O binary $< $@
+	bash $(GEN_MEM) $@ $(MEM_DIR)
 
 asm: $(BIN)
+
+meminit: $(BIN)
 
 sim:
 	mkdir -p $(SIM_DIR)

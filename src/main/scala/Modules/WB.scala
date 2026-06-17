@@ -8,21 +8,7 @@ import Config.Config._
 
 class WB extends Module {
   val io = IO(new Bundle {
-    // Inputs from MEM stage or previous stage
-    val valid = Input(Bool())
-    val mem_wreg = Input(Bool())
-    val pc = Input(UInt(INST_ADDR_BUS_WIDTH.W))
-    val mem_waddr = Input(UInt(REG_ADDR_BUS_WIDTH.W))
-    val mem_wdata = Input(UInt(REG_BUS_WIDTH.W))
-
-    // CSR Inputs
-    val mem_csr_wr_en = Input(Bool())
-    val mem_csr_wr_addr = Input(UInt(12.W))
-    val mem_csr_wr_data = Input(UInt(32.W))
-    val mem_csr_ecall_en = Input(Bool())
-
-    val inst_valid = Input(Bool())
-    val inst = Input(UInt(INST_BUS_WIDTH.W))
+    val upstream = Flipped(Decoupled(new mem2wbBits))
 
     // Outputs to RegFile/CSRs
     val wb_wreg = Output(Bool())
@@ -42,18 +28,20 @@ class WB extends Module {
 
   // Implementation of the combinational logic (equivalent to Verilog's always@(*))
 
-  when(io.valid) {
+  io.upstream.ready := true.B
+
+  when(io.upstream.valid) {
     // Pass-through when valid is high
-    io.wb_wreg       := io.mem_wreg
-    io.wb_waddr      := io.mem_waddr
-    io.wb_wdata      := io.mem_wdata
-    io.csr_ecall_en  := io.mem_csr_ecall_en
-    io.csr_wr_addr   := io.mem_csr_wr_addr
-    io.csr_wr_data   := io.mem_csr_wr_data
-    io.csr_wr_en     := io.mem_csr_wr_en
-    io.wb_pc         := io.pc
-    io.wb_inst       := io.inst
-    io.wb_valid      := io.inst_valid
+    io.wb_wreg       := io.upstream.bits.we
+    io.wb_waddr      := io.upstream.bits.waddr
+    io.wb_wdata      := io.upstream.bits.wdata
+    io.csr_ecall_en  := io.upstream.bits.csr_ecall_en
+    io.csr_wr_addr   := io.upstream.bits.csr_wr_addr
+    io.csr_wr_data   := io.upstream.bits.csr_wr_data
+    io.csr_wr_en     := io.upstream.bits.csr_wr_en
+    io.wb_pc         := io.upstream.bits.pc
+    io.wb_inst       := io.upstream.bits.inst
+    io.wb_valid      := io.upstream.valid
   } .otherwise {
     // Zero out outputs when valid is low (Bubble/Stall)
     io.wb_wreg       := false.B

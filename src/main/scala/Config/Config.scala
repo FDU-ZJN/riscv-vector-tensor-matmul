@@ -4,6 +4,23 @@ import chisel3._
 import chisel3.util._
 
 object Config {
+  val TargetSim = 0
+  val TargetFpga = 1
+
+  private var targetModeState = TargetSim
+  def targetMode: Int = targetModeState
+  def isFpga: Boolean = targetModeState == TargetFpga
+  def setTargetMode(value: Int): Unit = {
+    require(value == TargetSim || value == TargetFpga, s"targetMode must be sim/fpga, got $value")
+    targetModeState = value
+  }
+  def withTargetMode[T](value: Int)(body: => T): T = {
+    require(value == TargetSim || value == TargetFpga, s"targetMode must be sim/fpga, got $value")
+    val prev = targetModeState
+    targetModeState = value
+    try body finally targetModeState = prev
+  }
+
   val INST_BUS_WIDTH = 32
   val INST_ADDR_BUS_WIDTH = 32
   val DATA_BUS_WIDTH = 32
@@ -21,6 +38,12 @@ object Config {
   val VEC_OP_BUS_WIDTH = 4
   val VMAC_LANES = VLEN_ELEMS
   val VEC_MUL_USE_IP = false
+  val VEC_MAC_IP_LATENCY = 2
+  val FETCH_QUEUE_DEPTH = 8
+  val FETCH_PIPE_STAGES = 1
+
+  val IROM_INIT_FILE = "irom.mem"
+  val DRAM_INIT_FILE_PREFIX = "dram_bank"
 
 
   val AXI_ADDR_BUS_WIDTH = 32

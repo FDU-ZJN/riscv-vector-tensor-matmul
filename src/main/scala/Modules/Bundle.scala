@@ -38,6 +38,7 @@ class vec2regBits extends Bundle{
 class id2exBits extends Bundle{
     val pc   = Output(UInt(INST_ADDR_BUS_WIDTH.W))
     val inst = Output(UInt(INST_BUS_WIDTH.W))
+    val pred_taken = Output(Bool())
     val aluop = Output(UInt(ALU_OP_BUS_WIDTH.W))
     val alusel = Output(UInt(ALU_SEL_BUS_WIDTH.W))
     val reg1 = Output(UInt(REG_BUS_WIDTH.W))
@@ -46,15 +47,14 @@ class id2exBits extends Bundle{
     val rs2_data  = Output(UInt(REG_BUS_WIDTH.W))
     val wd = Output(UInt(REG_ADDR_BUS_WIDTH.W))
     val wreg = Output(Bool())
-    val valid= Output(Bool())
     val br_type = Output(UInt(3.W))
     val csr_wr_en = Output(Bool())
     val csr_wr_addr = Output(UInt(12.W))
     val csr_wr_data = Output(UInt(32.W))
     val csr_ecall_en = Output(Bool())
 }
+
 class id2vecBits extends Bundle{
-    val valid = Output(Bool())
     val op = Output(UInt(VEC_OP_BUS_WIDTH.W))
     val inst = Output(UInt(INST_BUS_WIDTH.W))
     val pc = Output(UInt(INST_ADDR_BUS_WIDTH.W))
@@ -80,7 +80,6 @@ class ex2memBits extends Bundle{
     val alusel= Output(UInt(ALU_SEL_BUS_WIDTH.W))
     val mem_addr = Output(UInt(REG_BUS_WIDTH.W))
     val reg2 = Output(UInt(REG_BUS_WIDTH.W))
-    val valid= Output(Bool())
     val csr_wr_en = Output(Bool())
     val csr_wr_addr = Output(UInt(12.W))
     val csr_wr_data = Output(UInt(32.W))
@@ -114,6 +113,7 @@ class mem2ramBits extends Bundle
     val mem_data_o = Output(UInt(DATA_BUS_WIDTH.W))
     val mem_ce_o = Output(Bool()) // Decide whether to work (enable)
     val mem_isWrite = Output(Bool())
+    val mem_req_ready = Input(Bool())
     val mem_data_valid = Input(Bool())
     val mem_awsize = Output(UInt(2.W))
     val mem_arsize = Output(UInt(2.W))
@@ -124,7 +124,6 @@ class mem2wbBits extends Bundle{
     val we = Output(Bool())  // Write enable
     val waddr = Output(UInt(REG_ADDR_BUS_WIDTH.W))  // Write address
     val wdata = Output(UInt(REG_BUS_WIDTH.W))  // Write data
-    val valid= Output(Bool())
     val csr_wr_en = Output(Bool())
     val csr_wr_addr = Output(UInt(12.W))
     val csr_wr_data = Output(UInt(32.W))

@@ -139,3 +139,46 @@ bool verify_matmul8x8(bool *checked) {
 
   return true;
 }
+
+void dump_rvv_smoke_buffers(void) {
+  static const word_t vec_a[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  static const word_t vec_b[8] = {8, 7, 6, 5, 4, 3, 2, 1};
+  word_t image_end = MEM_START + image_size;
+  for (word_t addr = MEM_START; addr + 6 * 8 * 4 <= image_end; addr += 4) {
+    bool match = true;
+    for (int i = 0; i < 8; i++) {
+      if (host_read32(addr + i * 4) != vec_a[i] ||
+          host_read32(addr + (8 + i) * 4) != vec_b[i]) {
+        match = false;
+        break;
+      }
+    }
+    if (!match) {
+      continue;
+    }
+
+    word_t vec_out = addr + 2 * 8 * 4;
+    word_t vec_ref = addr + 3 * 8 * 4;
+    word_t vec_mul_out = addr + 4 * 8 * 4;
+    word_t vec_mul_ref = addr + 5 * 8 * 4;
+
+    printf("rvv_smoke vec_out:");
+    for (int i = 0; i < 8; i++) {
+      printf(" %u", host_read32(vec_out + i * 4));
+    }
+    printf("\nrvv_smoke vec_ref:");
+    for (int i = 0; i < 8; i++) {
+      printf(" %u", host_read32(vec_ref + i * 4));
+    }
+    printf("\nrvv_smoke vec_mul_out:");
+    for (int i = 0; i < 8; i++) {
+      printf(" %u", host_read32(vec_mul_out + i * 4));
+    }
+    printf("\nrvv_smoke vec_mul_ref:");
+    for (int i = 0; i < 8; i++) {
+      printf(" %u", host_read32(vec_mul_ref + i * 4));
+    }
+    printf("\n");
+    return;
+  }
+}

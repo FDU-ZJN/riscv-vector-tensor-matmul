@@ -1,4 +1,5 @@
 /.ivy2/
+/.coursier/
 /.sbt-boot/
 /build/
 /target/

@@ -23,13 +23,17 @@ class Core(val startAddr: Long = 0x80000000L) extends Module {
   val arbiter = Module(new AXIArbiter)
   val PerfCtr = Module(new PerformanceCounter)
   val icache = Module(new Icache)
+  val idExPipe = Module(new PipelineRegister(new id2exBits))
+  val exMemPipe = Module(new PipelineRegister(new ex2memBits))
+  val memWbPipe = Module(new PipelineRegister(new mem2wbBits))
   /////////////////////////////////////////////////////////////////////////////
 
   pc_reg.io.ex2pc   <> ex.io.ex2pc
-  pc_reg.io.SlaveValid  := icache.io.valid
-  pc_reg.io.mem_valid := mem.io.mem_valid&& !id.io.stallreq
+  pc_reg.io.pred_taken := false.B
+  pc_reg.io.pred_addr := 0.U
+  pc_reg.io.req.ready := mem.io.mem_valid && !id.io.stallreq
   /////////////////////////////////////////////////////////////////////////////
-  icache.io.pc := pc_reg.io.pc
+  icache.io.pc := pc_reg.io.req.bits
   icache.io.resp_data := ifu.io.resp_data
   icache.io.resp_valid := ifu.io.MasterValid
   icache.io.br_taken := ex.io.ex2pc.br_taken
@@ -42,6 +46,9 @@ class Core(val startAddr: Long = 0x80000000L) extends Module {
   id.io.rom2id.pc   :=  RegEnable(icache.io.pc_o,mem.io.mem_valid&& !id.io.stallreq)
   id.io.rom2id.inst :=  RegEnable(icache.io.inst,mem.io.mem_valid&& !id.io.stallreq)
   id.io.br_taken    <> ex.io.ex2pc.br_taken
+  id.io.scalarHazard := false.B
+  id.io.vectorHazard := false.B
+  id.io.predTaken := false.B
 
   /////////////////////////////////////////////////////////////////////////////
 
@@ -50,26 +57,25 @@ class Core(val startAddr: Long = 0x80000000L) extends Module {
 
   /////////////////////////////////////////////////////////////////////////////
 
-  ex.io.id2ex   <>  RegEnable(id.io.id2ex,mem.io.mem_valid)
+  ex.io.upstream <> idExPipe.io.downstream
   ex.io.ex2id   <>  id.io.ex2id
  
   /////////////////////////////////////////////////////////////////////////////
   //MEM
-  mem.io.ex2mem    <>  RegEnable(ex.io.ex2mem ,mem.io.mem_valid)
+  mem.io.upstream <> exMemPipe.io.downstream
   mem.io.mem2id    <>  id.io.mem2id
   /////////////////////////////////////////////////////////////////////////////
   //WB
-  wb.io.valid      <>   RegEnable(mem.io.mem_valid,true.B)
-  wb.io.mem_waddr  <>   RegEnable(mem.io.mem2wb.waddr, mem.io.mem_valid)
-  wb.io.mem_wdata  <>   RegEnable(mem.io.mem2wb.wdata, mem.io.mem_valid)
-  wb.io.mem_wreg  <>    RegEnable(mem.io.mem2wb.we, mem.io.mem_valid)
-  wb.io.inst_valid <>   RegEnable(mem.io.mem2wb.valid,mem.io.mem_valid)
-  wb.io.mem_csr_wr_en  <>   RegEnable(mem.io.mem2wb.csr_wr_en,mem.io.mem_valid)
-  wb.io.mem_csr_wr_addr<>   RegEnable(mem.io.mem2wb.csr_wr_addr,mem.io.mem_valid)
-  wb.io.mem_csr_wr_data<>   RegEnable(mem.io.mem2wb.csr_wr_data,mem.io.mem_valid)
-  wb.io.mem_csr_ecall_en<>  RegEnable(mem.io.mem2wb.csr_ecall_en,mem.io.mem_valid)
-  wb.io.pc   <>   RegEnable(mem.io.mem2wb.pc, mem.io.mem_valid)
-  wb.io.inst <> RegEnable(mem.io.mem2wb.inst, mem.io.mem_valid)
+  wb.io.upstream <> memWbPipe.io.downstream
+  idExPipe.io.flush := false.B
+  exMemPipe.io.flush := false.B
+  memWbPipe.io.flush := false.B
+  idExPipe.io.upstream.valid := id.io.scalarIssue.valid
+  idExPipe.io.upstream.bits := id.io.scalarIssue.bits
+  id.io.scalarIssue.ready := idExPipe.io.upstream.ready
+  id.io.vectorIssue.ready := false.B
+  exMemPipe.io.upstream <> ex.io.downstream
+  memWbPipe.io.upstream <> mem.io.downstream
   /////////////////////////////////////////////////////////////////////////////
   regfile.io.wb2reg.waddr<>  wb.io.wb_waddr
   regfile.io.wb2reg.wdata<>  wb.io.wb_wdata
@@ -149,7 +155,7 @@ class Core(val startAddr: Long = 0x80000000L) extends Module {
   PerfCtr.io.wb_valid := wb.io.wb_valid
   PerfCtr.io.clk := clock
   PerfCtr.io.ifu_valid := icache.io.valid&&mem.io.mem_valid&& !id.io.stallreq
-  PerfCtr.io.id_valid := ex.io.ex2mem.valid && mem.io.mem_valid
-  PerfCtr.io.id_inst_type := ex.io.ex2mem.alusel
+  PerfCtr.io.id_valid := ex.io.downstream.valid && ex.io.downstream.ready
+  PerfCtr.io.id_inst_type := ex.io.downstream.bits.alusel
   PerfCtr.io.icache_hit := icache.io.Perf_hit&&mem.io.mem_valid&& !id.io.stallreq
 }
