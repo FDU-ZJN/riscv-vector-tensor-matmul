@@ -1,3 +1,4 @@
+(* DONT_TOUCH = "yes", KEEP_HIERARCHY = "yes" *)
 module IROM (
   input  wire        clock,
   input  wire [31:0] addr,

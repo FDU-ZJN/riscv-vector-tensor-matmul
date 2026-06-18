@@ -3,7 +3,7 @@ package raytrace_utils.fudian
 import chisel3._
 import chisel3.util.{HasBlackBoxInline, _}
 
-// 32-bit integer multiplier with 1-cycle latency in both modes.
+// 1-cycle signed int8 multiplier with 32-bit widened output.
 // useIp = false: synthesizable RTL pipeline
 // useIp = true : blackbox boundary for FPGA IP integration
 class IMUL(useIp: Boolean = false) extends Module {
@@ -20,7 +20,10 @@ class IMUL(useIp: Boolean = false) extends Module {
     bb.io.B := io.b
     io.p := bb.io.P
   } else {
-    io.p := RegNext((io.a * io.b)(31, 0))
+    val a8 = io.a(7, 0).asSInt
+    val b8 = io.b(7, 0).asSInt
+    val mul16 = (a8 * b8).asSInt
+    io.p := RegNext(mul16.asUInt.pad(32))
   }
 }
 
@@ -40,8 +43,11 @@ class Imul extends BlackBox with HasBlackBoxInline {
       |  input  wire [31:0] B,
       |  output reg  [31:0] P
       |);
+      |  wire signed [7:0] a8 = A[7:0];
+      |  wire signed [7:0] b8 = B[7:0];
+      |  wire signed [15:0] mul16 = a8 * b8;
       |  always @(posedge CLK) begin
-      |    P <= A * B;
+      |    P <= {{16{mul16[15]}}, mul16};
       |  end
       |endmodule
       |""".stripMargin

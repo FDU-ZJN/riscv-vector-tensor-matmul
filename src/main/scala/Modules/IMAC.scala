@@ -15,7 +15,9 @@ class IMACIO extends Bundle {
 
 class IMACSim extends Module {
   val io = IO(new IMACIO)
-  val mulS0 = RegNext((io.a * io.b)(REG_BUS_WIDTH - 1, 0))
+  val a8 = io.a(7, 0).asSInt
+  val b8 = io.b(7, 0).asSInt
+  val mulS0 = RegNext((a8 * b8).asUInt.pad(REG_BUS_WIDTH))
   val addS1 = RegNext(mulS0 + io.c)
   io.p := addS1
 }

@@ -15,6 +15,7 @@ ELF := $(BUILD_DIR)/$(notdir $(basename $(PROG))).elf
 BIN := $(BUILD_DIR)/$(notdir $(basename $(PROG))).bin
 MEM_DIR := $(BUILD_DIR)/mem
 GEN_MEM := tools/gen_mem_image.sh
+GEN_FPGA_BUNDLE := tools/bundle_fpga_sv.sh
 SBT_CACHE_OPTS := -Dsbt.boot.directory=$(CURDIR)/.sbt-boot -Dsbt.ivy.home=$(CURDIR)/.ivy2 -Dcoursier.cache=$(CURDIR)/.coursier
 RISCV_ARCH ?= rv32i
 RISCV_ABI ?= ilp32
@@ -29,10 +30,16 @@ CXX_SRCS := \
 	csrc/monitor/monitor.cpp \
 	csrc/reg/reg.cpp
 
-.PHONY: verilog sim asm run clean meminit
+.PHONY: verilog sim asm run clean meminit fpga-bundle
 
 verilog:
 	SBT_OPTS='$(SBT_CACHE_OPTS)' $(SBT) run
+	if [ "$${RVV_TARGET_MODE:-sim}" = "fpga" ]; then \
+		bash $(GEN_FPGA_BUNDLE) $(BUILD_DIR)/FPGA $(BUILD_DIR)/FPGA/RVVCPU_fpga.sv; \
+	fi
+
+fpga-bundle:
+	bash $(GEN_FPGA_BUNDLE) $(BUILD_DIR)/FPGA $(BUILD_DIR)/FPGA/RVVCPU_fpga.sv
 
 $(ELF): $(PROG) $(LINKER)
 	mkdir -p $(BUILD_DIR)

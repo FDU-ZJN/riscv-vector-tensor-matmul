@@ -7,3 +7,4 @@
 /project/target/
 /src/main/scala/**/.metals-scala-cli/
 *.vcd
+/ZCU104/

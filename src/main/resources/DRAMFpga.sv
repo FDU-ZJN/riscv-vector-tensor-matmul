@@ -1,3 +1,4 @@
+(* DONT_TOUCH = "yes", KEEP_HIERARCHY = "yes" *)
 module DRAM (
   input  wire        clock,
   input  wire [31:0] bank_addr_0,
