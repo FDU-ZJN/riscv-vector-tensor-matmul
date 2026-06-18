@@ -89,6 +89,10 @@ object Hardcode {
   val VEC_LOAD32  = 2.U(VEC_OP_BUS_WIDTH.W)
   val VEC_STORE32 = 3.U(VEC_OP_BUS_WIDTH.W)
   val VEC_MACCVX  = 4.U(VEC_OP_BUS_WIDTH.W)
+  val TENSOR_NONE  = 0.U(2.W)
+  val TENSOR_LOAD  = 1.U(2.W)
+  val TENSOR_STORE = 2.U(2.W)
+  val TENSOR_MMA   = 3.U(2.W)
   //AXI
 
 

@@ -137,6 +137,53 @@ bool verify_matmul8x8(bool *checked) {
     return true;
   }
 
+  for (word_t addr = MEM_START; addr + 768 <= image_end; addr += 4) {
+    bool match = true;
+    for (int row = 0; row < 8 && match; row++) {
+      for (int col = 0; col < 8; col++) {
+        int tile_index = ((row / 4) * 2 + (col / 4)) * 16 +
+                         (row % 4) * 4 + (col % 4);
+        if (host_read32(addr + tile_index * 4) != expected_a[row * 8 + col] ||
+            host_read32(addr + (64 + tile_index) * 4) != expected_b[row * 8 + col]) {
+          match = false;
+          break;
+        }
+      }
+    }
+    if (!match) {
+      continue;
+    }
+
+    word_t mat_a = addr;
+    word_t mat_b = mat_a + 64 * 4;
+    word_t mat_c = mat_b + 64 * 4;
+    *checked = true;
+
+    for (int row = 0; row < 8; row++) {
+      for (int col = 0; col < 8; col++) {
+        word_t expected = 0;
+        for (int k = 0; k < 8; k++) {
+          int a_index = ((row / 4) * 2 + (k / 4)) * 16 +
+                        (row % 4) * 4 + (k % 4);
+          int b_index = ((k / 4) * 2 + (col / 4)) * 16 +
+                        (k % 4) * 4 + (col % 4);
+          expected += host_read32(mat_a + a_index * 4) *
+                      host_read32(mat_b + b_index * 4);
+        }
+
+        int c_index = ((row / 4) * 2 + (col / 4)) * 16 +
+                      (row % 4) * 4 + (col % 4);
+        word_t actual = host_read32(mat_c + c_index * 4);
+        if (actual != expected) {
+          printf("tensor matmul mismatch: c[%d][%d] expected=0x%08x actual=0x%08x\n",
+                 row, col, expected, actual);
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   return true;
 }
 

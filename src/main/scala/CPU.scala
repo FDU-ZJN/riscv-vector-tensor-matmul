@@ -23,6 +23,7 @@ class CPU extends Module {
   val fetchPredictor = Module(new BranchPredictor)
   val vecRegfile = Module(new VectorRegFile)
   val vecEngine = Module(new VectorEngine)
+  val tensorEngine = Module(new TensorEngine)
   val csr = Module(new CSR)
   val wb = Module(new WB)
   val ebreak = Module(new Ebreak)
@@ -32,6 +33,7 @@ class CPU extends Module {
   val exMemPipe = Module(new PipelineRegister(new ex2memBits))
   val memWbPipe = Module(new PipelineRegister(new mem2wbBits))
   val vectorIssueQueue = Module(new PipelineRegister(new id2vecBits))
+  val tensorIssueQueue = Module(new PipelineRegister(new id2tensorBits))
 
   val fetchPtrWidth = log2Ceil(FETCH_QUEUE_DEPTH)
   val fetchCountWidth = log2Ceil(FETCH_QUEUE_DEPTH + 1)
@@ -55,6 +57,10 @@ class CPU extends Module {
   val vectorMemGranted = Wire(Bool())
   val vectorMemLaneHit = Wire(Vec(VMAC_LANES, Vec(VMAC_LANES, Bool())))
   val vectorMemBankHit = Wire(Vec(VMAC_LANES, Bool()))
+  val tensorMemReqValid = Wire(Bool())
+  val tensorMemGranted = Wire(Bool())
+  val tensorMemLaneHit = Wire(Vec(VMAC_LANES, Vec(VMAC_LANES, Bool())))
+  val tensorMemBankHit = Wire(Vec(VMAC_LANES, Bool()))
   val fetchQueueValid = fetchCountReg =/= 0.U
   val fetchQueuePcOut = fetchQueuePc(fetchHeadReg)
   val fetchQueueInstOut = fetchQueueInst(fetchHeadReg)
@@ -66,6 +72,10 @@ class CPU extends Module {
   id.io.br_taken := ex.io.ex2pc.br_taken
   id.io.predTaken := Mux(fetchQueueValid, fetchQueuePredTaken(fetchHeadReg), false.B)
   id.io.vectorHazard := vectorScoreboard.io.queryHazard
+  id.io.tensorHazard := tensorEngine.io.busy || tensorIssueQueue.io.downstream.valid ||
+    ((id.io.tensorIssue.bits.op === Hardcode.Hardcode.TENSOR_LOAD ||
+      id.io.tensorIssue.bits.op === Hardcode.Hardcode.TENSOR_STORE) &&
+      vectorScoreboard.io.scalarBusy(id.io.id2reg.reg1_addr))
   id.io.scalarHazard := scalarVectorHazard
 
   regfile.io.id2reg <> id.io.id2reg
@@ -76,6 +86,7 @@ class CPU extends Module {
 
   issueArbiter.io.scalarIssue <> id.io.scalarIssue
   issueArbiter.io.vectorIssue <> id.io.vectorIssue
+  issueArbiter.io.tensorIssue <> id.io.tensorIssue
 
   ex.io.upstream <> idExPipe.io.downstream
   ex.io.ex2id <> id.io.ex2id
@@ -99,12 +110,17 @@ class CPU extends Module {
     (vecEngine.io.memBusy ||
       (vectorIssueQueue.io.downstream.valid &&
         (vectorIssueQueue.io.downstream.bits.op === Hardcode.Hardcode.VEC_LOAD32 ||
-         vectorIssueQueue.io.downstream.bits.op === Hardcode.Hardcode.VEC_STORE32)))
-  scalarVectorHazard := fetchQueueValid && !id.io.vectorDecoded &&
+         vectorIssueQueue.io.downstream.bits.op === Hardcode.Hardcode.VEC_STORE32)) ||
+      tensorEngine.io.memBusy ||
+      (tensorIssueQueue.io.downstream.valid &&
+        (tensorIssueQueue.io.downstream.bits.op === Hardcode.Hardcode.TENSOR_LOAD ||
+         tensorIssueQueue.io.downstream.bits.op === Hardcode.Hardcode.TENSOR_STORE)))
+  scalarVectorHazard := fetchQueueValid && !id.io.vectorDecoded && !id.io.tensorDecoded &&
     (scalarReg1Hazard || scalarReg2Hazard || scalarWawHazard || vectorMemOrderingHazard)
 
   issueArbiter.io.scalarSink.ready := idExPipe.io.upstream.ready && !ex.io.ex2pc.br_taken
   issueArbiter.io.vectorSink.ready := vectorIssueQueue.io.upstream.ready && !ex.io.ex2pc.br_taken
+  issueArbiter.io.tensorSink.ready := tensorIssueQueue.io.upstream.ready && !ex.io.ex2pc.br_taken
 
   val idReady = !id.io.stallreq && issueArbiter.io.issueReady
   val fetchConsume = fetchQueueValid && idReady && !ex.io.ex2pc.br_taken
@@ -180,6 +196,7 @@ class CPU extends Module {
   exMemPipe.io.flush := false.B
   memWbPipe.io.flush := false.B
   vectorIssueQueue.io.flush := ex.io.ex2pc.br_taken
+  tensorIssueQueue.io.flush := ex.io.ex2pc.br_taken
 
   idExPipe.io.upstream.valid := fetchQueueValid && issueArbiter.io.scalarSink.valid && !ex.io.ex2pc.br_taken
   idExPipe.io.upstream.bits := issueArbiter.io.scalarSink.bits
@@ -188,10 +205,15 @@ class CPU extends Module {
   memWbPipe.io.upstream <> mem.io.downstream
   vectorIssueQueue.io.upstream.valid := fetchQueueValid && issueArbiter.io.vectorSink.valid && !ex.io.ex2pc.br_taken
   vectorIssueQueue.io.upstream.bits := issueArbiter.io.vectorSink.bits
+  tensorIssueQueue.io.upstream.valid := fetchQueueValid && issueArbiter.io.tensorSink.valid && !ex.io.ex2pc.br_taken
+  tensorIssueQueue.io.upstream.bits := issueArbiter.io.tensorSink.bits
 
   vectorIssueQueue.io.downstream.ready := vecEngine.io.cmd_ready && !ex.io.ex2pc.br_taken
   vecEngine.io.cmd_valid := vectorIssueQueue.io.downstream.valid && !ex.io.ex2pc.br_taken
   vecEngine.io.cmd := vectorIssueQueue.io.downstream.bits
+  tensorEngine.io.cmd.valid := tensorIssueQueue.io.downstream.valid && !ex.io.ex2pc.br_taken
+  tensorEngine.io.cmd.bits := tensorIssueQueue.io.downstream.bits
+  tensorIssueQueue.io.downstream.ready := tensorEngine.io.cmd.ready && !ex.io.ex2pc.br_taken
 
   when(vectorIssueQueue.io.downstream.fire) {
     vecExecValidReg := true.B
@@ -206,42 +228,63 @@ class CPU extends Module {
   scalarMemBusy := scalarMemReqValid || (mem.io.upstream.valid && !mem.io.mem_valid)
   scalarMemBank := mem.io.mem2ram.mem_addr_o(4, 2)
   vectorMemReqValid := vecEngine.io.memReqValid
+  tensorMemReqValid := tensorEngine.io.memReqValid
 
   for (bank <- 0 until VMAC_LANES) {
     for (lane <- 0 until VMAC_LANES) {
       vectorMemLaneHit(bank)(lane) := vectorMemReqValid &&
         vecEngine.io.memReqLaneEn(lane) &&
         vecEngine.io.memReqAddr(lane)(4, 2) === bank.U
+      tensorMemLaneHit(bank)(lane) := tensorMemReqValid &&
+        tensorEngine.io.memReqLaneEn(lane) &&
+        tensorEngine.io.memReqAddr(lane)(4, 2) === bank.U
     }
     vectorMemBankHit(bank) := vectorMemLaneHit(bank).asUInt.orR
+    tensorMemBankHit(bank) := tensorMemLaneHit(bank).asUInt.orR
   }
 
-  vectorMemGranted := vectorMemReqValid && !scalarMemBusy
-  scalarMemReqGranted := scalarMemReqValid && !vectorMemGranted
+  tensorMemGranted := tensorMemReqValid && !scalarMemBusy
+  vectorMemGranted := vectorMemReqValid && !scalarMemBusy && !tensorMemReqValid
+  scalarMemReqGranted := scalarMemReqValid && !vectorMemGranted && !tensorMemGranted
   mem.io.mem2ram.mem_req_ready := scalarMemReqGranted
 
   for (bank <- 0 until VMAC_LANES) {
     val laneAddr = Mux1H((0 until VMAC_LANES).map(lane => vectorMemLaneHit(bank)(lane) -> vecEngine.io.memReqAddr(lane)))
     val laneWdata = Mux1H((0 until VMAC_LANES).map(lane => vectorMemLaneHit(bank)(lane) -> vecEngine.io.memReqWdata(lane)))
     val laneWmask = Mux1H((0 until VMAC_LANES).map(lane => vectorMemLaneHit(bank)(lane) -> vecEngine.io.memReqWmask(lane)))
+    val tensorLaneAddr = Mux1H((0 until VMAC_LANES).map(lane => tensorMemLaneHit(bank)(lane) -> tensorEngine.io.memReqAddr(lane)))
+    val tensorLaneWdata = Mux1H((0 until VMAC_LANES).map(lane => tensorMemLaneHit(bank)(lane) -> tensorEngine.io.memReqWdata(lane)))
+    val tensorLaneWmask = Mux1H((0 until VMAC_LANES).map(lane => tensorMemLaneHit(bank)(lane) -> tensorEngine.io.memReqWmask(lane)))
+    val tensorBankGranted = tensorMemGranted && tensorMemBankHit(bank)
     val vectorBankGranted = vectorMemGranted && vectorMemBankHit(bank)
     val scalarBankHit = scalarMemReqGranted && scalarMemBank === bank.U
-    dram.io.bank_en(bank) := vectorBankGranted || scalarBankHit
-    dram.io.bank_wen(bank) := Mux(vectorBankGranted, vecEngine.io.memReqWen, mem.io.mem2ram.mem_isWrite)
-    dram.io.bank_addr(bank) := Mux(vectorBankGranted, laneAddr, mem.io.mem2ram.mem_addr_o)
-    dram.io.bank_wdata(bank) := Mux(vectorBankGranted, laneWdata, mem.io.mem2ram.mem_data_o)
-    dram.io.bank_wmask(bank) := Mux(vectorBankGranted, laneWmask, mem.io.mem2ram.mem_sel_o)
+    dram.io.bank_en(bank) := tensorBankGranted || vectorBankGranted || scalarBankHit
+    dram.io.bank_wen(bank) := Mux(tensorBankGranted, tensorEngine.io.memReqWen,
+      Mux(vectorBankGranted, vecEngine.io.memReqWen, mem.io.mem2ram.mem_isWrite))
+    dram.io.bank_addr(bank) := Mux(tensorBankGranted, tensorLaneAddr,
+      Mux(vectorBankGranted, laneAddr, mem.io.mem2ram.mem_addr_o))
+    dram.io.bank_wdata(bank) := Mux(tensorBankGranted, tensorLaneWdata,
+      Mux(vectorBankGranted, laneWdata, mem.io.mem2ram.mem_data_o))
+    dram.io.bank_wmask(bank) := Mux(tensorBankGranted, tensorLaneWmask,
+      Mux(vectorBankGranted, laneWmask, mem.io.mem2ram.mem_sel_o))
   }
 
   mem.io.mem2ram.mem_data_i := Mux1H((0 until VMAC_LANES).map(bank => (scalarMemBank === bank.U) -> dram.io.bank_rdata(bank)))
   mem.io.mem2ram.mem_data_valid := Mux1H((0 until VMAC_LANES).map(bank => (scalarMemBank === bank.U) -> dram.io.bank_valid(bank)))
 
   vecEngine.io.memReqReady := vectorMemGranted
+  tensorEngine.io.memReqReady := tensorMemGranted
   for (lane <- 0 until VMAC_LANES) {
     val respLaneBank = vecEngine.io.memRespAddr(lane)(4, 2)
     vecEngine.io.memRespData(lane) := Mux1H((0 until VMAC_LANES).map(bank => (respLaneBank === bank.U) -> dram.io.bank_rdata(bank)))
     vecEngine.io.memRespValid(lane) := vecEngine.io.memRespLaneEn(lane) &&
       Mux1H((0 until VMAC_LANES).map(bank => (respLaneBank === bank.U) -> dram.io.bank_valid(bank)))
+    val tensorRespLaneBank = tensorEngine.io.memRespAddr(lane)(4, 2)
+    tensorEngine.io.memRespData(lane) := Mux1H((0 until VMAC_LANES).map(bank =>
+      (tensorRespLaneBank === bank.U) -> dram.io.bank_rdata(bank)))
+    tensorEngine.io.memRespValid(lane) := tensorEngine.io.memRespLaneEn(lane) &&
+      Mux1H((0 until VMAC_LANES).map(bank =>
+        (tensorRespLaneBank === bank.U) -> dram.io.bank_valid(bank)))
   }
 
   wb.io.upstream <> memWbPipe.io.downstream

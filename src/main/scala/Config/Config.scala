@@ -37,6 +37,8 @@ object Config {
   val VREG_ADDR_BUS_WIDTH = 5
   val VEC_OP_BUS_WIDTH = 4
   val VMAC_LANES = VLEN_ELEMS
+  val TENSOR_DIM = 4
+  val TENSOR_MEM_BEATS = 2
   val VEC_MUL_USE_IP = false
   val VEC_MAC_IP_LATENCY = 2
   val FETCH_QUEUE_DEPTH = 8

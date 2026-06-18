@@ -64,6 +64,13 @@ class id2vecBits extends Bundle{
     val vs2 = Output(UInt(VREG_ADDR_BUS_WIDTH.W))
     val rs1_data = Output(UInt(REG_BUS_WIDTH.W))
 }
+class id2tensorBits extends Bundle {
+    val op = Output(UInt(2.W))
+    val inst = Output(UInt(INST_BUS_WIDTH.W))
+    val pc = Output(UInt(INST_ADDR_BUS_WIDTH.W))
+    val slot = Output(UInt(2.W))
+    val base = Output(UInt(DATA_ADDR_BUS_WIDTH.W))
+}
 class Id2CsrBundle extends Bundle {
   val rd_addr = Input(UInt(12.W)) 
   val rd_data = Output(UInt(32.W))

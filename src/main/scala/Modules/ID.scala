@@ -17,6 +17,7 @@ class ID extends Module {
     // Data to EX module
     val scalarIssue = Decoupled(new id2exBits)
     val vectorIssue = Decoupled(new id2vecBits)
+    val tensorIssue = Decoupled(new id2tensorBits)
 
     val ex2id  = Flipped(new ex2idBits)
 
@@ -29,7 +30,9 @@ class ID extends Module {
     val br_taken = Input(Bool())
     val scalarHazard = Input(Bool())
     val vectorHazard = Input(Bool())
+    val tensorHazard = Input(Bool())
     val vectorDecoded = Output(Bool())
+    val tensorDecoded = Output(Bool())
     val scalarMemDecoded = Output(Bool())
     val predTaken = Input(Bool())
 
@@ -40,8 +43,14 @@ class ID extends Module {
   val isVle32 = io.rom2id.inst(6, 0) === "b0000111".U && io.rom2id.inst(14, 12) === 6.U && io.rom2id.inst(31, 25) === "b0000001".U
   val isVse32 = io.rom2id.inst(6, 0) === "b0100111".U && io.rom2id.inst(14, 12) === 6.U && io.rom2id.inst(31, 25) === "b0000001".U
   val isVmaccVx = io.rom2id.inst(6, 0) === "b1010111".U && io.rom2id.inst(14, 12) === 6.U && io.rom2id.inst(31, 26) === "b101101".U
+  val isTensorInst = io.rom2id.inst(6, 0) === "b0001011".U
+  val isTload = isTensorInst && io.rom2id.inst(14, 12) === 0.U
+  val isTstore = isTensorInst && io.rom2id.inst(14, 12) === 1.U
+  val isTmma = isTensorInst && io.rom2id.inst(14, 12) === 2.U
   val isVectorInst = isVsetvli || isVle32 || isVse32 || isVmaccVx
+  val isTensorOp = isTload || isTstore || isTmma
   io.vectorDecoded := isVectorInst
+  io.tensorDecoded := isTensorOp
   val pre_inst_is_load = (io.ex2id.by_alusel === EXE_RES_LOAD)
   val mem_inst_waiting_load = (io.mem2id.by_alusel === EXE_RES_LOAD) && io.mem2id.by_stall
   io.scalarMemDecoded := ctrlSignals(0) === EXE_RES_LOAD ||
@@ -61,8 +70,10 @@ class ID extends Module {
   io.scalarIssue.bits.aluop      := ctrlSignals(1)
   val reg1_sel        = ctrlSignals(2)
   val reg2_sel        = ctrlSignals(3)
-  io.id2reg.reg1_read := Mux(isVectorInst, isVsetvli || isVle32 || isVse32 || isVmaccVx, ctrlSignals(4))
-  io.id2reg.reg2_read := Mux(isVectorInst, false.B, ctrlSignals(5))
+  io.id2reg.reg1_read := Mux(isVectorInst || isTensorOp,
+    isVsetvli || isVle32 || isVse32 || isVmaccVx || isTload || isTstore,
+    ctrlSignals(4))
+  io.id2reg.reg2_read := Mux(isVectorInst || isTensorOp, false.B, ctrlSignals(5))
   io.scalarIssue.bits.wreg   := ctrlSignals(6)
   val imm_sel = ctrlSignals(7)
   io.scalarIssue.bits.br_type := ctrlSignals(8)
@@ -72,7 +83,7 @@ class ID extends Module {
   io.id2reg.reg2_addr := io.rom2id.inst(24,20)
 
   io.scalarIssue.bits.wd     := io.rom2id.inst(11,7)
-  io.scalarIssue.valid  := !isVectorInst && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
+  io.scalarIssue.valid  := !isVectorInst && !isTensorOp && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
 
   io.vectorIssue.valid := isVectorInst && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
   io.vectorIssue.bits.op := MuxCase(VEC_NONE, Seq(
@@ -88,6 +99,16 @@ class ID extends Module {
   io.vectorIssue.bits.vs1 := io.rom2id.inst(19, 15)
   io.vectorIssue.bits.vs2 := io.rom2id.inst(24, 20)
   io.vectorIssue.bits.rs1_data := 0.U
+  io.tensorIssue.valid := isTensorOp && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
+  io.tensorIssue.bits.op := MuxCase(TENSOR_NONE, Seq(
+    isTload -> TENSOR_LOAD,
+    isTstore -> TENSOR_STORE,
+    isTmma -> TENSOR_MMA
+  ))
+  io.tensorIssue.bits.inst := io.rom2id.inst
+  io.tensorIssue.bits.pc := io.rom2id.pc
+  io.tensorIssue.bits.slot := io.rom2id.inst(8, 7)
+  io.tensorIssue.bits.base := 0.U
 
   val reg1_data = Wire(UInt(32.W))
   val reg2_data = Wire(UInt(32.W))
@@ -150,7 +171,8 @@ class ID extends Module {
   io.scalarIssue.bits.reg2 := Mux(reg2_sel === REG2_IMM, imm, reg2_data)
   }
 
-  io.stallreq := stallreq_for_reg2_loadrelate | stallreq_for_reg1_loadrelate | io.scalarHazard | (isVectorInst && io.vectorHazard)
+  io.stallreq := stallreq_for_reg2_loadrelate | stallreq_for_reg1_loadrelate |
+    io.scalarHazard | (isVectorInst && io.vectorHazard) | (isTensorOp && io.tensorHazard)
 //Csr
   io.id2csr.rd_addr := MuxLookup(Csr_sel,Csr,Seq(CSR_ECALL->MTVEC,CSR_MRET->MEPC))
 //delay dangerous TD0
@@ -166,5 +188,6 @@ class ID extends Module {
   io.scalarIssue.bits.csr_wr_en   := wr_en
   io.scalarIssue.bits.csr_ecall_en:= ecall_en
   io.vectorIssue.bits.rs1_data := reg1_data
+  io.tensorIssue.bits.base := reg1_data + Iimm
 
 }

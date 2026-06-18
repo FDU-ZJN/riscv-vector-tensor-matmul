@@ -48,6 +48,7 @@ class Core(val startAddr: Long = 0x80000000L) extends Module {
   id.io.br_taken    <> ex.io.ex2pc.br_taken
   id.io.scalarHazard := false.B
   id.io.vectorHazard := false.B
+  id.io.tensorHazard := false.B
   id.io.predTaken := false.B
 
   /////////////////////////////////////////////////////////////////////////////
@@ -74,6 +75,7 @@ class Core(val startAddr: Long = 0x80000000L) extends Module {
   idExPipe.io.upstream.bits := id.io.scalarIssue.bits
   id.io.scalarIssue.ready := idExPipe.io.upstream.ready
   id.io.vectorIssue.ready := false.B
+  id.io.tensorIssue.ready := false.B
   exMemPipe.io.upstream <> ex.io.downstream
   memWbPipe.io.upstream <> mem.io.downstream
   /////////////////////////////////////////////////////////////////////////////
