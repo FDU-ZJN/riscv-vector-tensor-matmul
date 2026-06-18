@@ -6,6 +6,10 @@ import Config.Config._
 import Hardcode.Hardcode._
 
 class VectorEngine extends Module {
+  // The MAC inputs are first captured into macA/B/C regs, then IMAC itself is pipelined.
+  // Completion therefore needs one extra cycle beyond the IMAC internal latency.
+  private val macResultLatency = VEC_MAC_IP_LATENCY + 1
+
   val io = IO(new Bundle {
     val cmd_valid = Input(Bool())
     val cmd_ready = Output(Bool())
@@ -63,7 +67,7 @@ class VectorEngine extends Module {
   val scalarAddr = Wire(UInt(REG_ADDR_BUS_WIDTH.W))
   val scalarData = Wire(UInt(REG_BUS_WIDTH.W))
   val done = Wire(Bool())
-  val macValidPipe = RegInit(VecInit(Seq.fill(VEC_MAC_IP_LATENCY)(false.B)))
+  val macValidPipe = RegInit(VecInit(Seq.fill(macResultLatency)(false.B)))
   val macUnits = Seq.fill(VLEN_ELEMS)(Module(new IMAC))
 
   def isMemOp(op: UInt): Bool = op === VEC_LOAD32 || op === VEC_STORE32
@@ -142,8 +146,8 @@ class VectorEngine extends Module {
   io.vl := vlReg
   io.cmd_ready := issueSlotOpen
 
-  if (VEC_MAC_IP_LATENCY > 1) {
-    for (stage <- VEC_MAC_IP_LATENCY - 1 to 1 by -1) {
+  if (macResultLatency > 1) {
+    for (stage <- macResultLatency - 1 to 1 by -1) {
       macValidPipe(stage) := macValidPipe(stage - 1)
     }
   }
