@@ -4,7 +4,6 @@ import chisel3._
 import chisel3.util._
 import Hardcode.Hardcode._
 import Config.Config._
-import Hardcode.Instructions._
 
 class ID extends Module {
   val io = IO(new Bundle {
@@ -38,46 +37,42 @@ class ID extends Module {
 
   })
 
-  val ctrlSignals = ListLookup(io.rom2id.inst, default, map)
-  val isVsetvli = io.rom2id.inst(6, 0) === "b1010111".U && io.rom2id.inst(14, 12) === 7.U
-  val isVle32 = io.rom2id.inst(6, 0) === "b0000111".U && io.rom2id.inst(14, 12) === 6.U && io.rom2id.inst(31, 25) === "b0000001".U
-  val isVse32 = io.rom2id.inst(6, 0) === "b0100111".U && io.rom2id.inst(14, 12) === 6.U && io.rom2id.inst(31, 25) === "b0000001".U
-  val isVmaccVx = io.rom2id.inst(6, 0) === "b1010111".U && io.rom2id.inst(14, 12) === 6.U && io.rom2id.inst(31, 26) === "b101101".U
-  val isTensorInst = io.rom2id.inst(6, 0) === "b0001011".U
-  val isTload = isTensorInst && io.rom2id.inst(14, 12) === 0.U
-  val isTstore = isTensorInst && io.rom2id.inst(14, 12) === 1.U
-  val isTmma = isTensorInst && io.rom2id.inst(14, 12) === 2.U
-  val isVectorInst = isVsetvli || isVle32 || isVse32 || isVmaccVx
-  val isTensorOp = isTload || isTstore || isTmma
-  io.vectorDecoded := isVectorInst
+  val scalarDecoder = Module(new ScalarDecoder)
+  scalarDecoder.io.inst := io.rom2id.inst
+  scalarDecoder.io.pc := io.rom2id.pc
+  scalarDecoder.io.predTaken := io.predTaken
+
+  val vectorDecoderOpt = if (ENABLE_VECTOR) Some(Module(new VectorDecoder)) else None
+  val tensorDecoder = Module(new TensorDecoder)
+  tensorDecoder.io.inst := io.rom2id.inst
+  tensorDecoder.io.pc := io.rom2id.pc
+
+  val vectorDecoded = WireDefault(false.B)
+  val vectorScalarRs1Read = WireDefault(false.B)
+  val vectorIssueBits = WireDefault(0.U.asTypeOf(new id2vecBits))
+  vectorDecoderOpt.foreach { decoder =>
+    decoder.io.inst := io.rom2id.inst
+    decoder.io.pc := io.rom2id.pc
+    vectorDecoded := decoder.io.decoded
+    vectorScalarRs1Read := decoder.io.scalarRs1Read
+    vectorIssueBits := decoder.io.issueBits
+  }
+  val isVectorInst = vectorDecoded
+  val isTensorOp = tensorDecoder.io.decoded
+  io.vectorDecoded := vectorDecoded
   io.tensorDecoded := isTensorOp
   val pre_inst_is_load = (io.ex2id.by_alusel === EXE_RES_LOAD)
   val mem_inst_waiting_load = (io.mem2id.by_alusel === EXE_RES_LOAD) && io.mem2id.by_stall
-  io.scalarMemDecoded := ctrlSignals(0) === EXE_RES_LOAD ||
-    ctrlSignals(1) === EXE_SB_OP ||
-    ctrlSignals(1) === EXE_SH_OP ||
-    ctrlSignals(1) === EXE_SW_OP
-  io.scalarIssue.bits.inst      := io.rom2id.inst
-  io.scalarIssue.bits.pc        := io.rom2id.pc
-  io.scalarIssue.bits.pred_taken := io.predTaken
-  io.scalarIssue.bits.wreg      := false.B
-  io.scalarIssue.bits.wd        := 0.U
-  io.scalarIssue.bits.reg2 := 0.U
-  io.scalarIssue.bits.reg1 := 0.U
-  io.scalarIssue.bits.rs1_data := 0.U
-  io.scalarIssue.bits.rs2_data := 0.U
-  io.scalarIssue.bits.alusel     := ctrlSignals(0)
-  io.scalarIssue.bits.aluop      := ctrlSignals(1)
-  val reg1_sel        = ctrlSignals(2)
-  val reg2_sel        = ctrlSignals(3)
+  io.scalarMemDecoded := scalarDecoder.io.scalarMemDecoded
+  io.scalarIssue.bits := scalarDecoder.io.decodedIssue
+  val reg1_sel = scalarDecoder.io.reg1Sel
+  val reg2_sel = scalarDecoder.io.reg2Sel
   io.id2reg.reg1_read := Mux(isVectorInst || isTensorOp,
-    isVsetvli || isVle32 || isVse32 || isVmaccVx || isTload || isTstore,
-    ctrlSignals(4))
-  io.id2reg.reg2_read := Mux(isVectorInst || isTensorOp, false.B, ctrlSignals(5))
-  io.scalarIssue.bits.wreg   := ctrlSignals(6)
-  val imm_sel = ctrlSignals(7)
-  io.scalarIssue.bits.br_type := ctrlSignals(8)
-  val Csr_sel = ctrlSignals(9)
+    vectorScalarRs1Read || tensorDecoder.io.scalarRs1Read,
+    scalarDecoder.io.reg1Read)
+  io.id2reg.reg2_read := Mux(isVectorInst || isTensorOp, false.B, scalarDecoder.io.reg2Read)
+  val imm_sel = scalarDecoder.io.immSel
+  val Csr_sel = scalarDecoder.io.csrSel
 
   io.id2reg.reg1_addr := io.rom2id.inst(19,15)
   io.id2reg.reg2_addr := io.rom2id.inst(24,20)
@@ -86,29 +81,8 @@ class ID extends Module {
   io.scalarIssue.valid  := !isVectorInst && !isTensorOp && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
 
   io.vectorIssue.valid := isVectorInst && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
-  io.vectorIssue.bits.op := MuxCase(VEC_NONE, Seq(
-    isVsetvli -> VEC_SETVL,
-    isVle32 -> VEC_LOAD32,
-    isVse32 -> VEC_STORE32,
-    isVmaccVx -> VEC_MACCVX
-  ))
-  io.vectorIssue.bits.inst := io.rom2id.inst
-  io.vectorIssue.bits.pc := io.rom2id.pc
-  io.vectorIssue.bits.rd := io.rom2id.inst(11, 7)
-  io.vectorIssue.bits.vd := io.rom2id.inst(11, 7)
-  io.vectorIssue.bits.vs1 := io.rom2id.inst(19, 15)
-  io.vectorIssue.bits.vs2 := io.rom2id.inst(24, 20)
-  io.vectorIssue.bits.rs1_data := 0.U
   io.tensorIssue.valid := isTensorOp && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
-  io.tensorIssue.bits.op := MuxCase(TENSOR_NONE, Seq(
-    isTload -> TENSOR_LOAD,
-    isTstore -> TENSOR_STORE,
-    isTmma -> TENSOR_MMA
-  ))
-  io.tensorIssue.bits.inst := io.rom2id.inst
-  io.tensorIssue.bits.pc := io.rom2id.pc
-  io.tensorIssue.bits.slot := io.rom2id.inst(8, 7)
-  io.tensorIssue.bits.base := 0.U
+  io.tensorIssue.bits := tensorDecoder.io.issueBits
 
   val reg1_data = Wire(UInt(32.W))
   val reg2_data = Wire(UInt(32.W))
@@ -172,7 +146,7 @@ class ID extends Module {
   }
 
   io.stallreq := stallreq_for_reg2_loadrelate | stallreq_for_reg1_loadrelate |
-    io.scalarHazard | (isVectorInst && io.vectorHazard) | (isTensorOp && io.tensorHazard)
+    io.scalarHazard | (if (ENABLE_VECTOR) isVectorInst && io.vectorHazard else false.B) | (isTensorOp && io.tensorHazard)
 //Csr
   io.id2csr.rd_addr := MuxLookup(Csr_sel,Csr,Seq(CSR_ECALL->MTVEC,CSR_MRET->MEPC))
 //delay dangerous TD0
@@ -187,7 +161,8 @@ class ID extends Module {
   io.scalarIssue.bits.csr_wr_addr := wr_addr
   io.scalarIssue.bits.csr_wr_en   := wr_en
   io.scalarIssue.bits.csr_ecall_en:= ecall_en
-  io.vectorIssue.bits.rs1_data := reg1_data
+  vectorIssueBits.rs1_data := reg1_data
+  io.vectorIssue.bits := vectorIssueBits
   io.tensorIssue.bits.base := reg1_data + Iimm
 
 }

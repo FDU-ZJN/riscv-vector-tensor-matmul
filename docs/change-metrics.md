@@ -528,3 +528,98 @@ MAX_CYCLES=4000 build/sim/VCPU build/matmul8x8_rvv.bin
 - `rvv_smoke` is no longer a valid regression after pruning unused vector instructions; the supported vector subset is now intentionally matmul-oriented.
 - FPGA-mode generation was verified by emitting `build/FPGA`, which contains `IROMFpga.sv`, `DRAMFpga.sv`, and `IMACFpga.v`.
 - Vivado synthesis / IP packaging was not run in this environment.
+
+## 2026-06-18 - TensorEngine Switched To 16 IMAC Lanes
+
+### Change Summary
+
+- Reworked `TensorEngine` so `tmma` now uses 16 instantiated `IMAC` units, one per `4x4` output element
+- Removed the previous hand-written systolic-style `a*b+c` update path from `TensorEngine`
+- Kept the existing `tload/tstore` memory request / response pending structure intact
+- Changed tensor accumulation storage to 32-bit values driven directly by IMAC outputs
+- Sequenced `tmma` as four `k` phases with IMAC result-valid tracking, matching the current pipelined IMAC latency
+
+### Main Touched Modules
+
+- `src/main/scala/Modules/TensorEngine.scala`
+
+### Functional Regression
+
+- `matmul8x8_tensor`: PASS
+- `matmul8x8_rvv`: PASS
+- `mem_check`: PASS
+
+### Key Metrics
+
+| Workload | Cycles | Insts | IPC | Result |
+| --- | ---: | ---: | ---: | --- |
+| `matmul8x8_tensor` | 313 | 122 | 0.389776 | PASS |
+| `matmul8x8_rvv` | 876 | 329 | 0.375571 | PASS |
+
+### Notes
+
+- This change intentionally aligns the tensor backend MAC implementation with the vector backend's `IMAC`-based execution model.
+- The tensor memory path and pending-based control structure were preserved; only the `tmma` compute core was replaced.
+
+## 2026-06-19 - Tensor TMMA Switched To Tagged Quadrant Context Pipeline
+
+### Change Summary
+
+- Reworked `TensorEngine` `tmma` into a tagged 4-quadrant context pipeline with internal accum scratch
+- `tmma` now launches one `(quadrant, k)` step per cycle while active, with partial sums kept in quadrant-local context state instead of feeding back through `matrixC`
+- Added a streaming MAC wrapper around `IMAC` so `(a, b, c)` tuples stay aligned under 1-cycle issue
+- Tensor retire now updates the targeted quadrant context by tag, then materializes all four quadrants back to `matrixC` only after the full `tmma` drains
+- `tload/tstore` memory beats are now issued as a streaming sequence driven directly by `memReqReady`, with load responses tracked by beat tag instead of request/response ping-pong
+
+### Main Touched Modules
+
+- `src/main/scala/Modules/TensorEngine.scala`
+
+### Functional Regression
+
+- `matmul8x8_tensor`: PASS
+- `matmul8x8_rvv`: PASS
+- `mem_check`: PASS
+
+### Key Metrics
+
+| Workload | Cycles | Insts | IPC | Result |
+| --- | ---: | ---: | ---: | --- |
+| `matmul8x8_tensor` | 116 | 7 | 0.060345 | PASS |
+| `matmul8x8_rvv` | 876 | 329 | 0.375571 | PASS |
+
+### Notes
+
+- With one shared `4x4` MAC array, `8x8` matmul still requires `32` MAC issue steps in total; the gain comes from removing retire-to-reissue bubbles and keeping partial sums on-chip.
+- The streaming wrapper is required because the base `IMAC` implementation does not align `c` with per-cycle streamed `a/b` tuples by itself.
+- This stage only covers the tensor compute pipeline change; tensor memory streaming is tracked in the next entry.
+
+## 2026-06-19 - Tensor Load Beat-Tag Pipeline Fixed
+
+### Change Summary
+
+- Reworked `TensorEngine` `tload` response tracking into a true beat-tag pipeline
+- Each load beat now carries its beat index through response alignment instead of using a single shared response slot
+- Kept the `tmma` quadrant context pipeline from the previous stage intact
+
+### Main Touched Modules
+
+- `src/main/scala/Modules/TensorEngine.scala`
+
+### Functional Regression
+
+- `matmul8x8_tensor`: PASS
+- `matmul8x8_rvv`: PASS
+- `mem_check`: PASS
+
+### Key Metrics
+
+| Workload | Cycles | Insts | IPC | Result |
+| --- | ---: | ---: | ---: | --- |
+| `matmul8x8_tensor` | 94 | 7 | 0.074468 | PASS |
+| `matmul8x8_rvv` | 876 | 329 | 0.375571 | PASS |
+
+### Notes
+
+- This record is only for the tensor load response fix and the resulting cycle drop to `94`.
+- The earlier `116` cycle measurement remains the correct record for the preceding `tmma` pipeline-only change.
