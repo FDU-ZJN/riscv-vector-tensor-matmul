@@ -187,6 +187,126 @@ bool verify_matmul8x8(bool *checked) {
   return true;
 }
 
+static const word_t expected_mat_a[64] = {
+  1, 2, 3, 4, 5, 6, 7, 8,
+  2, 3, 4, 5, 6, 7, 8, 9,
+  3, 4, 5, 6, 7, 8, 9, 10,
+  4, 5, 6, 7, 8, 9, 10, 11,
+  5, 6, 7, 8, 9, 10, 11, 12,
+  6, 7, 8, 9, 10, 11, 12, 13,
+  7, 8, 9, 10, 11, 12, 13, 14,
+  8, 9, 10, 11, 12, 13, 14, 15,
+};
+
+static const word_t expected_mat_b[64] = {
+  1, 0, 2, 1, 0, 1, 2, 0,
+  0, 1, 1, 0, 2, 1, 0, 2,
+  2, 1, 0, 1, 1, 0, 1, 2,
+  1, 0, 1, 2, 0, 2, 1, 0,
+  0, 2, 1, 0, 1, 1, 2, 1,
+  1, 1, 0, 2, 1, 0, 1, 1,
+  2, 0, 1, 1, 2, 1, 0, 1,
+  0, 2, 2, 0, 1, 1, 1, 0,
+};
+
+static int tensor_index(int row, int col) {
+  return ((row / 4) * 2 + (col / 4)) * 16 + (row % 4) * 4 + (col % 4);
+}
+
+static bool find_matmul_layout(word_t *base, bool *tensor_layout) {
+  word_t image_end = MEM_START + image_size;
+  for (word_t addr = MEM_START; addr + 768 <= image_end; addr += 4) {
+    bool match = true;
+    for (int i = 0; i < 64; i++) {
+      if (host_read32(addr + i * 4) != expected_mat_a[i] ||
+          host_read32(addr + (64 + i) * 4) != expected_mat_b[i]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      *base = addr;
+      *tensor_layout = false;
+      return true;
+    }
+  }
+
+  for (word_t addr = MEM_START; addr + 768 <= image_end; addr += 4) {
+    bool match = true;
+    for (int row = 0; row < 8 && match; row++) {
+      for (int col = 0; col < 8; col++) {
+        int idx = tensor_index(row, col);
+        if (host_read32(addr + idx * 4) != expected_mat_a[row * 8 + col] ||
+            host_read32(addr + (64 + idx) * 4) != expected_mat_b[row * 8 + col]) {
+          match = false;
+          break;
+        }
+      }
+    }
+    if (match) {
+      *base = addr;
+      *tensor_layout = true;
+      return true;
+    }
+  }
+
+  return false;
+}
+
+static word_t read_matrix_word(word_t matrix_base, int row, int col, bool tensor_layout) {
+  int idx = tensor_layout ? tensor_index(row, col) : row * 8 + col;
+  return host_read32(matrix_base + idx * 4);
+}
+
+static word_t expected_c_word(int row, int col) {
+  word_t sum = 0;
+  for (int k = 0; k < 8; k++) {
+    word_t a = expected_mat_a[row * 8 + k];
+    word_t b = expected_mat_b[k * 8 + col];
+    sum += a * b;
+  }
+  return sum;
+}
+
+static void print_matrix(const char *name, word_t matrix_base, bool tensor_layout) {
+  printf("%s:\n", name);
+  for (int row = 0; row < 8; row++) {
+    printf("  ");
+    for (int col = 0; col < 8; col++) {
+      printf("%8u", read_matrix_word(matrix_base, row, col, tensor_layout));
+    }
+    printf("\n");
+  }
+}
+
+static void print_expected_c(void) {
+  printf("Expected C:\n");
+  for (int row = 0; row < 8; row++) {
+    printf("  ");
+    for (int col = 0; col < 8; col++) {
+      printf("%8u", expected_c_word(row, col));
+    }
+    printf("\n");
+  }
+}
+
+void dump_matmul8x8_buffers(void) {
+  word_t mat_a = 0;
+  bool tensor_layout = false;
+  if (!find_matmul_layout(&mat_a, &tensor_layout)) {
+    printf("matmul_dump=SKIP (matrix buffers not found)\n");
+    return;
+  }
+
+  word_t mat_b = mat_a + 64 * 4;
+  word_t mat_c = mat_b + 64 * 4;
+  printf("matmul_layout=%s base=0x%08x\n", tensor_layout ? "tensor-tiled" : "row-major", mat_a);
+  print_matrix("Matrix A", mat_a, tensor_layout);
+  print_matrix("Matrix B", mat_b, tensor_layout);
+  print_matrix("Result C", mat_c, tensor_layout);
+  print_expected_c();
+}
+
 void dump_rvv_smoke_buffers(void) {
   static const word_t vec_a[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   static const word_t vec_b[8] = {8, 7, 6, 5, 4, 3, 2, 1};

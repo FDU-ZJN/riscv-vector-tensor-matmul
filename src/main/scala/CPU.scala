@@ -172,8 +172,10 @@ class CPU extends Module {
   issueArbiter.io.vectorSink.ready := vectorIssueQueueOpt.map(_.io.upstream.ready).getOrElse(false.B) && !ex.io.ex2pc.br_taken
   issueArbiter.io.tensorSink.ready := tensorIssueQueue.io.upstream.ready && !ex.io.ex2pc.br_taken
 
-  val idReady = !id.io.stallreq && issueArbiter.io.issueReady
-  val fetchConsume = fetchQueueValid && idReady && !ex.io.ex2pc.br_taken
+  val issueFire = idExPipe.io.upstream.fire ||
+    issueArbiter.io.vectorSink.fire ||
+    issueArbiter.io.tensorSink.fire
+  val fetchConsume = fetchQueueValid && issueFire && !ex.io.ex2pc.br_taken
   val fetchInflightCount = PopCount(fetchReqValidPipe)
   val fetchRespValid = fetchReqValidPipe(FETCH_PIPE_STAGES - 1) &&
     (fetchReqEpochPipe(FETCH_PIPE_STAGES - 1) === fetchEpochReg)
@@ -282,7 +284,7 @@ class CPU extends Module {
   dram.io.clock := clock
 
   scalarMemReqValid := mem.io.mem2ram.mem_ce_o
-  scalarMemBusy := scalarMemReqValid || (mem.io.upstream.valid && !mem.io.mem_valid)
+  scalarMemBusy := mem.io.upstream.valid && !mem.io.upstream.ready
   scalarMemBank := mem.io.mem2ram.mem_addr_o(4, 2)
   vectorMemReqValid := vectorMemReqValidWire
   tensorMemReqValid := tensorEngine.io.memReqValid

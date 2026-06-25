@@ -25,7 +25,6 @@ class ID extends Module {
 
     val id2csr = Flipped(new Id2CsrBundle())
 
-    val stallreq = Output(Bool())
     val br_taken = Input(Bool())
     val scalarHazard = Input(Bool())
     val vectorHazard = Input(Bool())
@@ -78,10 +77,6 @@ class ID extends Module {
   io.id2reg.reg2_addr := io.rom2id.inst(24,20)
 
   io.scalarIssue.bits.wd     := io.rom2id.inst(11,7)
-  io.scalarIssue.valid  := !isVectorInst && !isTensorOp && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
-
-  io.vectorIssue.valid := isVectorInst && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
-  io.tensorIssue.valid := isTensorOp && !io.br_taken && io.rom2id.pc =/= 0.U && !io.stallreq
   io.tensorIssue.bits := tensorDecoder.io.issueBits
 
   val reg1_data = Wire(UInt(32.W))
@@ -145,8 +140,11 @@ class ID extends Module {
   io.scalarIssue.bits.reg2 := Mux(reg2_sel === REG2_IMM, imm, reg2_data)
   }
 
-  io.stallreq := stallreq_for_reg2_loadrelate | stallreq_for_reg1_loadrelate |
+  val issueBlocked = stallreq_for_reg2_loadrelate | stallreq_for_reg1_loadrelate |
     io.scalarHazard | (if (ENABLE_VECTOR) isVectorInst && io.vectorHazard else false.B) | (isTensorOp && io.tensorHazard)
+  io.scalarIssue.valid  := !isVectorInst && !isTensorOp && !io.br_taken && io.rom2id.pc =/= 0.U && !issueBlocked
+  io.vectorIssue.valid := isVectorInst && !io.br_taken && io.rom2id.pc =/= 0.U && !issueBlocked
+  io.tensorIssue.valid := isTensorOp && !io.br_taken && io.rom2id.pc =/= 0.U && !issueBlocked
 //Csr
   io.id2csr.rd_addr := MuxLookup(Csr_sel,Csr,Seq(CSR_ECALL->MTVEC,CSR_MRET->MEPC))
 //delay dangerous TD0

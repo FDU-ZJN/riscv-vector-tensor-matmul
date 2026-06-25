@@ -17,8 +17,6 @@ class MEM extends Module {
     val mem2ram = new mem2ramBits
 
     val downstream = Decoupled(new mem2wbBits)
-
-    val mem_valid = Output(Bool())
   })
 
   val reqSentReg = RegInit(false.B)
@@ -148,17 +146,17 @@ io.mem2ram.mem_awsize := 2.U
     reqSentReg := false.B
   }
 
-  io.mem_valid:= !isMemOp || (reqSentReg && io.mem2ram.mem_data_valid)
-  io.upstream.ready := io.downstream.ready && io.mem_valid
+  val memDone = !isMemOp || (reqSentReg && io.mem2ram.mem_data_valid)
+  io.upstream.ready := io.downstream.ready && memDone
 
   // Output values to MEM module
   io.mem2id.by_wd:= mem_wd
-  io.mem2id.by_wreg := mem_wreg && stageValid && io.mem_valid
+  io.mem2id.by_wreg := mem_wreg && stageValid && memDone
   io.mem2id.by_wdata := mem_wdata
   io.mem2id.by_alusel:= Mux(stageValid, io.upstream.bits.alusel, 0.U)
-  io.mem2id.by_stall := isMemOp && !io.mem_valid
+  io.mem2id.by_stall := isMemOp && !memDone
 
-  io.downstream.valid := stageValid && io.mem_valid
+  io.downstream.valid := stageValid && memDone
   io.downstream.bits.waddr:= mem_wd
   io.downstream.bits.we := mem_wreg
   io.downstream.bits.wdata := mem_wdata
