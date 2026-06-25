@@ -1,6 +1,7 @@
 /.ivy2/
 /.coursier/
 /.sbt-boot/
+/.sbt-global/
 /build/
 /target/
 /manual-classes/
@@ -8,3 +9,9 @@
 /src/main/scala/**/.metals-scala-cli/
 *.vcd
 /ZCU104/
+/docs/
+/xsim.dir/
+/$PWD/
+*.jou
+*.log
+*.pb
